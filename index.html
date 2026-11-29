@@ -886,7 +886,14 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     if ([xl, xr, yb, yt].some((v) => v === null)) return null;
     const w = xr - xl, h = yt - yb, m = 2 * MMPT;
     if (w < W * 0.3 || h < H * 0.3 || xl - X0 < m || X0 + W - xr < m || yb - Y0 < m || Y0 + H - yt < m) return null;
-    return { x: xl, y: yb, w, h };
+    // distancia del corte al comienzo de las marcas: hasta ahí llega el sangrado utilizable
+    let off = Infinity;
+    for (const [x1, y1, x2, y2] of S) {
+      const dx = x2 - x1, dy = y2 - y1;
+      if (dx <= th && dy >= Lmin && dy <= Lmax && (Math.abs((x1 + x2) / 2 - xl) < 0.3 || Math.abs((x1 + x2) / 2 - xr) < 0.3)) off = Math.min(off, y1 >= yt ? y1 - yt : yb - y2);
+      else if (dy <= th && dx >= Lmin && dx <= Lmax && (Math.abs((y1 + y2) / 2 - yb) < 0.3 || Math.abs((y1 + y2) / 2 - yt) < 0.3)) off = Math.min(off, x1 >= xr ? x1 - xr : xl - x2);
+    }
+    return { x: xl, y: yb, w, h, off: isFinite(off) && off > 0 ? off : 0 };
   }
 
   async function analyze(PDFLib, doc, onProgress) {
@@ -975,10 +982,10 @@ header .brand img{height:64px;width:auto;border-radius:6px}
             const t = page.getTrimBox();
             if (t.width > 10 && t.height > 10 && (mbx.width - t.width > 2 * MM || mbx.height - t.height > 2 * MM) && t.x >= mbx.x - 0.1 && t.y >= mbx.y - 0.1) {
               pg.trim = { x: t.x, y: t.y, w: t.width, h: t.height, src: 'TrimBox' };
-              if (page.node.has(N('BleedBox'))) { const b = page.getBleedBox(); pg.bleedMm = Math.max(0, Math.min(t.x - b.x, t.y - b.y, b.x + b.width - t.x - t.width, b.y + b.height - t.y - t.height) / MM); }
+              if (page.node.has(N('BleedBox'))) { const b = page.getBleedBox(); pg.bleedMm = Math.max(0, t.x - b.x, t.y - b.y, b.x + b.width - t.x - t.width, b.y + b.height - t.y - t.height) / MM; }
             }
           }
-          if (!pg.trim && !pg.empty) { const d = detectMarks(PDFLib, page, mbx); if (d) { d.src = 'marcas'; pg.trim = d; } }
+          if (!pg.trim && !pg.empty) { const d = detectMarks(PDFLib, page, mbx); if (d) { d.src = 'marcas'; pg.trim = d; pg.bleedMm = d.off / MM; } }
         } catch (_) {}
       }
       try { scan(page.node.Resources(), pg, 0); } catch (_) {}
@@ -1054,13 +1061,13 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     let trimInfo = null;
     if (tr.length) {
       const f = tr[0], viaBox = tr.filter((p) => p.trim.src === 'TrimBox').length > tr.length / 2;
-      const bl = tr.find((p) => p.bleedMm !== null);
-      const m0 = Math.min(f.trim.x - 0, 1e9);
+      const bls = tr.filter((p) => p.bleedMm !== null).map((p) => p.bleedMm);
+      const bl = bls.length ? Math.max(...bls) : null;
       const margin = Math.min(f.wPt - f.trim.w, f.hPt - f.trim.h) / 2 / MM;
-      const bleed = bl ? Math.round(bl.bleedMm * 2) / 2 : margin >= 6 ? 3 : 0;
+      const bleed = bl !== null ? Math.floor((bl + 0.1) * 2) / 2 : margin >= 6 ? 3 : 0;
       trimInfo = { count: tr.length, viaBox, w: f.trim.w / MM, h: f.trim.h / MM, bleed, assumed: !bl };
       add('info', `${tr.length} página(s) ya traen ${viaBox ? 'TrimBox' : 'marcas de corte'}`,
-        `Tamaño final detectado: ${(f.trim.w / MM).toFixed(1)} × ${(f.trim.h / MM).toFixed(1)} mm. Se usa ese corte y se descartan las marcas originales; el sangrado se toma como ${bleed} mm${bl ? '' : ' (supuesto: corregilo en «Sangrado en el PDF» si no es así)'}.`);
+        `Tamaño final detectado: ${(f.trim.w / MM).toFixed(1)} × ${(f.trim.h / MM).toFixed(1)} mm. Se usa ese corte y se descartan las marcas originales; la demasía que trae el original se conserva (${bleed} mm disponibles${bl !== null ? '' : '; supuesto, corregilo en «Sangrado en el PDF»'}). Cuánta se usa lo define «Sangrado a usar».`);
     }
     if (doc.isEncrypted) add('warn', 'El PDF está cifrado', 'Puede que algunas páginas no se lean bien.');
 
@@ -1553,9 +1560,10 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     };
     if (single) {
       // una página por hoja: el pliego es el tamaño final + sangrado + margen para marcas
-      O.cols = 1; O.rows = 1; O.duplex = false; O.repeat = false; O.gap = 0; O.orientation = 'portrait';
+      O.cols = 1; O.rows = 1; O.duplex = false; O.repeat = false; O.gap = 0;
       const m = O.margin + O.bleed;
       O.sheetW = +(O.trimW + 2 * m).toFixed(2); O.sheetH = +(O.trimH + 2 * m).toFixed(2);
+      O.orientation = O.sheetW > O.sheetH ? 'landscape' : 'portrait';
     }
     return O;
   }
