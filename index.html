@@ -190,6 +190,8 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     <div class="toolbar" style="margin:-2px 0 8px"><button type="button" id="scale100">100%</button><button type="button" id="scaleFit" title="Escala máxima a la que entra la grilla en el pliego elegido">Ajustar al pliego</button></div>
     <div class="row"><div><label for="fitMode" title="Qué hacer cuando una página no tiene la proporción del tamaño final. Cada página se puede cambiar en el editor.">Ajuste de las páginas al tamaño final</label>
       <select id="fitMode"><option value="fit">Ajustar (se ve entera, puede sobrar margen)</option><option value="fill">Rellenar (recorta y cubre el sangrado)</option><option value="none">Sin escalar (centrar)</option></select></div></div>
+    <div class="row"><div><label for="extend" title="Cuando el diseño llega al borde pero no trae demasía suficiente para el sangrado elegido, se completa el sangrado estirando o espejando el borde">Si falta demasía (sangrado)</label>
+      <select id="extend"><option value="stretch">Extender los bordes</option><option value="mirror">Espejar los bordes</option><option value="none">No completar</option></select></div></div>
     <div class="hint" id="trimHint">El tamaño final se toma de la primera página; si el PDF trae sangrado, indicalo y se descuenta.</div>
     <div id="creepBox" class="row r2">
       <div><label for="creep" title="Corrimiento por hoja hacia el lomo, según el grosor del papel">Creep por hoja (mm)</label><input type="number" id="creep" value="0.1" step="0.05"></div>
@@ -1375,11 +1377,30 @@ header .brand img{height:64px;width:auto;border-radius:6px}
       if (empty) emptyPages.push(i + 1); else { slot.set(i, valid.length); valid.push(i); }
     }
     const sbPt0 = pt(o.srcBleed || 0);
-    const embBoxes = valid.map((i) => {
-      const t = o.trims && o.trims[i];
-      return t ? { left: t.x - sbPt0, bottom: t.y - sbPt0, right: t.x + t.w + sbPt0, top: t.y + t.h + sbPt0 } : undefined;
+    const wantExt = (o.extend === 'stretch' || o.extend === 'mirror') && (o.bleed || 0) > (o.srcBleed || 0) + 0.05;
+    const mirror = o.extend === 'mirror';
+    const THK = mirror ? Math.max(8, pt((o.bleed || 0)) * 1.5 + 2) : 0.5; // espesor (pt) de la tira de origen
+    const STRIP = 8; // L,R,B,T,BL,BR,TL,TR
+    const embBoxes = [], embPages = [], rects = [];
+    valid.forEach((i) => {
+      const pg = srcDoc.getPage(i), t = o.trims && o.trims[i];
+      const mb = pg.getMediaBox();
+      const r = t ? { x: t.x - sbPt0, y: t.y - sbPt0, w: t.w + 2 * sbPt0, h: t.h + 2 * sbPt0 } : { x: 0, y: 0, w: mb.width, h: mb.height };
+      rects.push(r);
+      embPages.push(pg); embBoxes.push(t ? { left: r.x, bottom: r.y, right: r.x + r.w, top: r.y + r.h } : undefined);
+      if (wantExt) {
+        const k = Math.min(THK, r.w / 3, r.h / 3);
+        r.k = k;
+        const X0 = r.x, X1 = r.x + r.w, Y0 = r.y, Y1 = r.y + r.h;
+        [[X0, Y0, X0 + k, Y1], [X1 - k, Y0, X1, Y1], [X0, Y0, X1, Y0 + k], [X0, Y1 - k, X1, Y1],
+          [X0, Y0, X0 + k, Y0 + k], [X1 - k, Y0, X1, Y0 + k], [X0, Y1 - k, X0 + k, Y1], [X1 - k, Y1 - k, X1, Y1]]
+          .forEach(([l, b, rr, tt]) => { embPages.push(pg); embBoxes.push({ left: l, bottom: b, right: rr, top: tt }); });
+      }
     });
-    const embList = valid.length ? await out.embedPages(valid.map((i) => srcDoc.getPage(i)), embBoxes) : [];
+    const embAll = valid.length ? await out.embedPages(embPages, embBoxes) : [];
+    const per = wantExt ? 1 + STRIP : 1;
+    const embList = valid.map((_, n) => embAll[n * per]);
+    const stripOf = (n, k) => embAll[n * per + 1 + k];
     const rotCache = new Map();
     const srcRot = (i) => {
       if (!rotCache.has(i)) { let a = 0; try { a = srcDoc.getPage(i).getRotation().angle; } catch (_) {} rotCache.set(i, ((Math.round(a / 90) * 90) % 360 + 360) % 360); }
@@ -1440,6 +1461,39 @@ header .brand img{height:64px;width:auto;border-radius:6px}
         : total === 180 ? [cx + w0 / 2, cy + h0 / 2] : [cx - h0 / 2, cy + w0 / 2];
       const opt = { x: pos[0], y: pos[1], width: w0, height: h0 };
       if (total) opt.rotate = degrees(total);
+      if (wantExt && !half) {
+        const rad = total * Math.PI / 180, co = Math.round(Math.cos(rad)), si = Math.round(Math.sin(rad));
+        const R = (x, y) => [co * x - si * y, si * x + co * y];
+        const p1 = R(w0, h0);
+        const E = { x0: Math.min(pos[0], pos[0] + p1[0]), x1: Math.max(pos[0], pos[0] + p1[0]), y0: Math.min(pos[1], pos[1] + p1[1]), y1: Math.max(pos[1], pos[1] + p1[1]) };
+        const C = { x0: pt(cell.x - b.l), x1: pt(cell.x + geo.tw + b.r), y0: pt(cell.y - b.b), y1: pt(cell.y + geo.th + b.t) };
+        const pageExt = { l: Math.max(0, E.x0 - C.x0), r: Math.max(0, C.x1 - E.x1), b: Math.max(0, E.y0 - C.y0), t: Math.max(0, C.y1 - E.y1) };
+        const side = (vx, vy) => (vx < 0 ? 'l' : vx > 0 ? 'r' : vy < 0 ? 'b' : 't');
+        const lx = { l: pageExt[side(...R(-1, 0))], r: pageExt[side(...R(1, 0))], b: pageExt[side(...R(0, -1))], t: pageExt[side(...R(0, 1))] };
+        const n = valid.indexOf(ent.src), rc = rects[n], kk = rc.k;
+        const draw = (idx, ax, ay, sx, sy) => {
+          const [dx, dy] = R(ax, ay);
+          const o2 = { x: pos[0] + dx, y: pos[1] + dy, xScale: sx, yScale: sy };
+          if (total) o2.rotate = degrees(total);
+          page.drawPage(stripOf(n, idx), o2);
+        };
+        const cfg = (kind, e, len) => { // eje: kind 'a' (inicio), 'z' (fin), 'm' (medio)
+          if (kind === 'm') return [0, s];
+          if (mirror) return kind === 'a' ? [0, -s] : [len + kk * s, -s];
+          return kind === 'a' ? [-e, e / kk] : [len, e / kk];
+        };
+        const MIN = 0.05;
+        if (lx.l > MIN) { const [ax, sx] = cfg('a', lx.l, w0); const [ay, sy] = cfg('m', 0, h0); draw(0, ax, ay, sx, sy); }
+        if (lx.r > MIN) { const [ax, sx] = cfg('z', lx.r, w0); const [ay, sy] = cfg('m', 0, h0); draw(1, ax, ay, sx, sy); }
+        if (lx.b > MIN) { const [ax, sx] = cfg('m', 0, w0); const [ay, sy] = cfg('a', lx.b, h0); draw(2, ax, ay, sx, sy); }
+        if (lx.t > MIN) { const [ax, sx] = cfg('m', 0, w0); const [ay, sy] = cfg('z', lx.t, h0); draw(3, ax, ay, sx, sy); }
+        [[4, 'a', 'a', 'l', 'b'], [5, 'z', 'a', 'r', 'b'], [6, 'a', 'z', 'l', 't'], [7, 'z', 'z', 'r', 't']].forEach(([idx, kx, ky, sx_, sy_]) => {
+          if (lx[sx_] > MIN && lx[sy_] > MIN) {
+            const [ax, sx] = cfg(kx, lx[sx_], w0), [ay, sy] = cfg(ky, lx[sy_], h0);
+            draw(idx, ax, ay, sx, sy);
+          }
+        });
+      }
       page.drawPage(ep, opt);
       page.pushOperators(popGraphicsState());
     }
@@ -1551,7 +1605,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
       orientation: $('orientation').value, margin: Math.max(0, num('margin', 10)), creep: num('creep', 0),
       sigPages: parseInt($('sigPages').value, 10), duplex: $('duplex').checked && (mode === 'nup' || mode === 'cutstack'),
       repeat: $('repeat').checked && mode === 'nup', rtl: $('rtl').checked, outputOrder: $('outputOrder').value,
-      fitMode: $('fitMode').value, lastCover: $('lastCover').checked,
+      fitMode: $('fitMode').value, extend: $('extend').value, lastCover: $('lastCover').checked,
       marks: {
         crop: $('mCrop').checked, fold: $('mFold').checked, reg: $('mReg').checked, colorbar: $('mColor').checked, slug: $('mSlug').checked,
         cropPlace: $('cropPlace').value, cropLen: Math.max(0.5, num('cropLen', 5)), cropOffset: Math.max(0, num('cropOffset', 1)),
@@ -2048,7 +2102,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
   });
 
   // ------------------------------------------------------------ eventos de controles
-  ['bleed', 'gap', 'cols', 'rows', 'sheetW', 'sheetH', 'margin', 'creep', 'sigPages', 'orientation', 'repeat', 'duplex', 'rtl', 'fitMode', 'lastCover',
+  ['extend', 'bleed', 'gap', 'cols', 'rows', 'sheetW', 'sheetH', 'margin', 'creep', 'sigPages', 'orientation', 'repeat', 'duplex', 'rtl', 'fitMode', 'lastCover',
     'gutter', 'safe', 'mCrop', 'mFold', 'mReg', 'mColor', 'mSlug', 'outputOrder', 'cropPlace', 'cropLen', 'cropOffset', 'cropWeight', 'cropColor', 'showContent'].forEach((id) => {
     $(id).addEventListener('input', () => { id === 'lastCover' || id === 'sigPages' ? refresh() : recalc(); });
     $(id).addEventListener('change', () => { id === 'lastCover' || id === 'sigPages' ? refresh() : recalc(); });
@@ -2173,7 +2227,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
 
   // ------------------------------------------------------------ perfiles
   const PROF_IDS = ['trimW', 'trimH', 'srcBleed', 'bleed', 'gap', 'cols', 'rows', 'repeat', 'duplex', 'rtl', 'lastCover', 'fitMode', 'sigPages',
-    'preset', 'orientation', 'sheetW', 'sheetH', 'margin', 'creep', 'paper', 'gutter', 'safe', 'coverSpine',
+    'extend', 'preset', 'orientation', 'sheetW', 'sheetH', 'margin', 'creep', 'paper', 'gutter', 'safe', 'coverSpine',
     'mCrop', 'mFold', 'mReg', 'mColor', 'mSlug', 'cropPlace', 'cropLen', 'cropOffset', 'cropWeight', 'cropColor', 'outputOrder'];
   let profMem = {};
   const profStore = {
