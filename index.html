@@ -1250,11 +1250,11 @@ header .brand img{height:64px;width:auto;border-radius:6px}
   function cropBase(b, src) {
     const r = T.crop && T.crop(src);
     if (!r) return b;
-    const x = Math.max(0, Math.round(r.fx * b.width)), y = Math.max(0, Math.round(r.fy * b.height));
-    const w = Math.min(b.width - x, Math.round(r.fw * b.width)), h = Math.min(b.height - y, Math.round(r.fh * b.height));
-    if (w < 4 || h < 4) return b;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').drawImage(b, x, y, w, h, 0, 0, w, h);
+    // el recorte puede salirse de la hoja (demasía pedida > demasía real): se rellena en transparente, como en el PDF final
+    const fw = Math.round(r.fw * b.width), fh = Math.round(r.fh * b.height);
+    if (fw < 4 || fh < 4) return b;
+    const c = document.createElement('canvas'); c.width = fw; c.height = fh;
+    c.getContext('2d').drawImage(b, -Math.round(r.fx * b.width), -Math.round(r.fy * b.height));
     return c;
   }
   function transform(b, ent) {
@@ -1845,6 +1845,8 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     else { if (side === 'back') side = 'front'; else if (sheetIdx > 0) { sheetIdx--; side = plan.sheets[sheetIdx].back ? 'back' : 'front'; } }
     recalc();
   }
+  let clipN = 0;
+  function clipG(x, y, w, h, inner) { const id = 'cp' + (++clipN); return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; }
   function renderPreview() {
     const el = $('prev');
     if (!plan || !plan.sheets.length) { el.innerHTML = '<div class="hint" style="align-self:center">Cargá un PDF para ver la imposición.</div>'; return; }
@@ -1875,7 +1877,25 @@ header .brand img{height:64px;width:auto;border-radius:6px}
 const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
         const bl = r180 ? b.r : b.l, br = r180 ? b.l : b.r, bt = r180 ? b.b : b.t, bb = r180 ? b.t : b.b;
         const X = c.x - bl, Y = y - bt, W = g.tw + bl + br, H = g.th + bt + bb;
-        svg += `<svg x="${X}" y="${Y}" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" overflow="hidden"><image href="${url}" x="${c.x + ix - sbv}" y="${y - sbv}" width="${iw + 2 * sbv}" height="${g.th + 2 * sbv}" preserveAspectRatio="xMidYMid ${mode === 'fill' ? 'slice' : 'meet'}"/></svg>`;
+const Ex0 = c.x + ix - sbv, Ey0 = y - sbv, Ew = iw + 2 * sbv, Eh = g.th + 2 * sbv, Ex1 = Ex0 + Ew, Ey1 = Ey0 + Eh;
+        if ((o.extend === 'stretch' || o.extend === 'mirror') && !ent.half) {
+          const img = (tf) => `<image href="${url}" x="${Ex0}" y="${Ey0}" width="${Ew}" height="${Eh}" preserveAspectRatio="none"${tf ? ` transform="${tf}"` : ''}/>`;
+          const rng = (k, e0, e1, c0, c1) => (k < 0 ? [c0, e0 - c0] : k > 0 ? [e1, c1 - e1] : [e0, e1 - e0]);
+          [-1, 0, 1].forEach((kx) => [-1, 0, 1].forEach((ky) => {
+            if (!kx && !ky) return;
+            const [rx, rw] = rng(kx, Ex0, Ex1, X, X + W), [ry, rh] = rng(ky, Ey0, Ey1, Y, Y + H);
+            if (rw <= 0.01 || rh <= 0.01) return;
+            if (o.extend === 'mirror') {
+              const sx = kx ? -1 : 1, sy = ky ? -1 : 1, tx = kx < 0 ? 2 * Ex0 : kx > 0 ? 2 * Ex1 : 0, ty = ky < 0 ? 2 * Ey0 : ky > 0 ? 2 * Ey1 : 0;
+              svg += clipG(rx, ry, rw, rh, img(`matrix(${sx} 0 0 ${sy} ${tx} ${ty})`));
+            } else {
+              const sl = (k, e0, e1) => (k < 0 ? [e0, 0.3] : k > 0 ? [e1 - 0.3, 0.3] : [e0, e1 - e0]);
+              const [vx, vw] = sl(kx, Ex0, Ex1), [vy, vh] = sl(ky, Ey0, Ey1);
+              svg += clipG(rx, ry, rw, rh, img(`translate(${rx} ${ry}) scale(${rw / vw} ${rh / vh}) translate(${-vx} ${-vy})`));
+            }
+          }));
+        }
+        svg += clipG(X, Y, W, H, `<image href="${url}" x="${c.x + ix - sbv}" y="${y - sbv}" width="${iw + 2 * sbv}" height="${g.th + 2 * sbv}" preserveAspectRatio="xMidYMid ${mode === 'fill' ? 'slice' : 'meet'}"/>`);
         { const bf = Math.max(6, Math.min(g.tw, g.th) * 0.13), bw = bf * (0.9 + 0.6 * String(c.page + 1).length), bh = bf * 1.5;
           svg += `<g><rect x="${cx - bw / 2}" y="${y + g.th - bh - 3}" width="${bw}" height="${bh}" rx="${bf * 0.25}" fill="#000" fill-opacity=".7"/><text x="${cx}" y="${y + g.th - 3 - bh / 2}" text-anchor="middle" dominant-baseline="central" font-size="${bf}" font-weight="700" fill="#fff" font-family="system-ui">${c.page + 1}</text></g>`; }
       } else if (blank) {
