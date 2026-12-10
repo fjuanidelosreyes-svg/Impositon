@@ -987,7 +987,12 @@ header .brand img{height:64px;width:auto;border-radius:6px}
               if (page.node.has(N('BleedBox'))) { const b = page.getBleedBox(); pg.bleedMm = Math.max(0, t.x - b.x, t.y - b.y, b.x + b.width - t.x - t.width, b.y + b.height - t.y - t.height) / MM; }
             }
           }
-          if (!pg.trim && !pg.empty) { const d = detectMarks(PDFLib, page, mbx); if (d) { d.src = 'marcas'; pg.trim = d; pg.bleedMm = d.off / MM; } }
+          if (!pg.empty) {
+            const d = detectMarks(PDFLib, page, mbx);
+            if (d && !pg.trim) { d.src = 'marcas'; pg.trim = d; pg.bleedMm = d.off / MM; }
+            // con TrimBox: si además hay marcas dibujadas, el sangrado utilizable llega hasta donde empiezan
+            else if (d && pg.trim && d.off > 0 && Math.abs(d.x - pg.trim.x) < 2 && Math.abs(d.w - pg.trim.w) < 2) pg.bleedMm = pg.bleedMm === null ? d.off / MM : Math.min(pg.bleedMm, d.off / MM);
+          }
         } catch (_) {}
       }
       try { scan(page.node.Resources(), pg, 0); } catch (_) {}
@@ -1064,7 +1069,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     if (tr.length) {
       const f = tr[0], viaBox = tr.filter((p) => p.trim.src === 'TrimBox').length > tr.length / 2;
       const bls = tr.filter((p) => p.bleedMm !== null).map((p) => p.bleedMm);
-      const bl = bls.length ? Math.max(...bls) : null;
+      const bl = bls.length ? Math.min(...bls) : null;
       const margin = Math.min(f.wPt - f.trim.w, f.hPt - f.trim.h) / 2 / MM;
       const bleed = bl !== null ? Math.floor((bl + 0.1) * 2) / 2 : margin >= 6 ? 3 : 0;
       trimInfo = { count: tr.length, viaBox, w: f.trim.w / MM, h: f.trim.h / MM, bleed, assumed: !bl };
