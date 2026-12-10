@@ -191,7 +191,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
     <div class="row"><div><label for="fitMode" title="Qué hacer cuando una página no tiene la proporción del tamaño final. Cada página se puede cambiar en el editor.">Ajuste de las páginas al tamaño final</label>
       <select id="fitMode"><option value="fit">Ajustar (se ve entera, puede sobrar margen)</option><option value="fill">Rellenar (recorta y cubre el sangrado)</option><option value="none">Sin escalar (centrar)</option></select></div></div>
     <div class="row"><div><label for="extend" title="Cuando el diseño llega al borde pero no trae demasía suficiente para el sangrado elegido, se completa el sangrado estirando o espejando el borde">Si falta demasía (sangrado)</label>
-      <select id="extend"><option value="stretch">Extender los bordes</option><option value="mirror">Espejar los bordes</option><option value="none">No completar</option></select></div></div>
+      <select id="extend"><option value="none">No tocar el diseño</option><option value="stretch">Extender los bordes</option><option value="mirror">Espejar los bordes</option></select></div></div>
     <div class="hint" id="trimHint">El tamaño final se toma de la primera página; si el PDF trae sangrado, indicalo y se descuenta.</div>
     <div id="creepBox" class="row r2">
       <div><label for="creep" title="Corrimiento por hoja hacia el lomo, según el grosor del papel">Creep por hoja (mm)</label><input type="number" id="creep" value="0.1" step="0.05"></div>
@@ -203,7 +203,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
   <h2>Encuadernación y papel</h2>
     <div class="row r2">
       <div><label for="gutter" title="Espacio extra del lado del lomo: el contenido se corre para no perderse en la costura o el encolado">Margen de lomo (mm)</label><input type="number" id="gutter" value="0" step="1" min="0" max="40"></div>
-      <div><label for="safe" title="Solo se dibuja en la vista previa, para chequear que nada importante quede muy cerca del corte">Zona segura (mm)</label><input type="number" id="safe" value="8" step="1" min="0" max="30"></div>
+      <div><label for="safe" title="Solo se dibuja en la vista previa, para chequear que nada importante quede muy cerca del corte">Zona segura (mm)</label><input type="number" id="safe" value="0" step="1" min="0" max="30"></div>
     </div>
     <div class="hint" style="margin:-2px 0 10px">El margen de lomo achica la página del lado de la costura (páginas impares: izquierda; pares: derecha). No se aplica con "Rellenar".</div>
     <div class="row"><div><label for="paper">Papel del interior</label><select id="paper"></select></div></div>
@@ -311,6 +311,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
         <label class="chk" style="margin:0"><input type="checkbox" id="showContent" checked> Mostrar contenido</label>
       </div>
       <div id="prev"></div>
+      <div class="hint" style="margin:6px 0 0">Líneas de la vista: <b style="color:var(--bleed)">- - rojo</b> = sangrado (hasta dónde llega el diseño); <b>línea fina negra</b> = corte final (donde apuntan las marcas); <b>gris punteado</b> = margen de la hoja.</div>
       <div class="stats" id="stats"></div>
     </div>
 
@@ -1869,7 +1870,10 @@ header .brand img{height:64px;width:auto;border-radius:6px}
         const gm = mode !== 'fill' && !ent.half ? Math.min(o.gutter, g.tw * 0.6) : 0;
         const left = (c.page % 2 === 0) !== !!o.rtl;
         const ix = left ? gm : 0, iw = g.tw - gm;
-        svg += `<svg x="${c.x}" y="${y}" width="${g.tw}" height="${g.th}" viewBox="0 0 ${g.tw} ${g.th}" overflow="hidden"><image href="${url}" x="${ix}" y="0" width="${iw}" height="${g.th}" preserveAspectRatio="xMidYMid ${mode === 'fill' ? 'slice' : 'meet'}"/></svg>`;
+const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
+        const bl = r180 ? b.r : b.l, br = r180 ? b.l : b.r, bt = r180 ? b.b : b.t, bb = r180 ? b.t : b.b;
+        const X = c.x - bl, Y = y - bt, W = g.tw + bl + br, H = g.th + bt + bb;
+        svg += `<svg x="${X}" y="${Y}" width="${W}" height="${H}" viewBox="${X} ${Y} ${W} ${H}" overflow="hidden"><image href="${url}" x="${c.x + ix - sbv}" y="${y - sbv}" width="${iw + 2 * sbv}" height="${g.th + 2 * sbv}" preserveAspectRatio="xMidYMid ${mode === 'fill' ? 'slice' : 'meet'}"/></svg>`;
         { const bf = Math.max(6, Math.min(g.tw, g.th) * 0.13), bw = bf * (0.9 + 0.6 * String(c.page + 1).length), bh = bf * 1.5;
           svg += `<g><rect x="${cx - bw / 2}" y="${y + g.th - bh - 3}" width="${bw}" height="${bh}" rx="${bf * 0.25}" fill="#000" fill-opacity=".7"/><text x="${cx}" y="${y + g.th - 3 - bh / 2}" text-anchor="middle" dominant-baseline="central" font-size="${bf}" font-weight="700" fill="#fff" font-family="system-ui">${c.page + 1}</text></g>`; }
       } else if (blank) {
