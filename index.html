@@ -434,7 +434,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
       case 'sigNest':
         return { cols: 2, rows: 1, gapX: 0, gapY: 0 };
       case 'sig8':
-        return { cols: 2, rows: 2, gapX: 0, gapY: Math.max(o.gap || 0, 2 * o.bleed) };
+        return { cols: 2, rows: 2, gapX: 0, gapY: 0 };
       default:
         return { cols: Math.max(1, o.cols | 0), rows: Math.max(1, o.rows | 0), gapX: o.gap || 0, gapY: o.gap || 0 };
     }
