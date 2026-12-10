@@ -985,7 +985,8 @@ header .brand img{height:64px;width:auto;border-radius:6px}
             const t = page.getTrimBox();
             if (t.width > 10 && t.height > 10 && (mbx.width - t.width > 2 * MM || mbx.height - t.height > 2 * MM) && t.x >= mbx.x - 0.1 && t.y >= mbx.y - 0.1) {
               pg.trim = { x: t.x, y: t.y, w: t.width, h: t.height, src: 'TrimBox' };
-              if (page.node.has(N('BleedBox'))) { const b = page.getBleedBox(); pg.bleedMm = Math.max(0, t.x - b.x, t.y - b.y, b.x + b.width - t.x - t.width, b.y + b.height - t.y - t.height) / MM; }
+              // demasía disponible: hasta el borde de la hoja (o hasta donde empiezan las marcas, si las hay)
+              pg.bleedMm = Math.max(0, Math.min(t.x - mbx.x, t.y - mbx.y, mbx.x + mbx.width - t.x - t.width, mbx.y + mbx.height - t.y - t.height) / MM);
             }
           }
           if (!pg.empty) {
@@ -2120,7 +2121,11 @@ const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
     $(id).addEventListener('input', () => { id === 'lastCover' || id === 'sigPages' ? refresh() : recalc(); });
     $(id).addEventListener('change', () => { id === 'lastCover' || id === 'sigPages' ? refresh() : recalc(); });
   });
-  $('srcBleed').addEventListener('input', () => { setBase(); applyScale(); recalc(); });
+  $('srcBleed').addEventListener('input', () => {
+    const ti = analysis && analysis.trimInfo;
+    if (ti && $('useTrim').checked) { const sb = num('srcBleed', 0); firstSize = { w: ti.w + 2 * sb, h: ti.h + 2 * sb }; syncCrop(); } // el corte es fijo: cambiar la demasía no cambia el tamaño del diseño
+    setBase(); applyScale(); recalc();
+  });
   $('scale').addEventListener('input', () => { applyScale(); recalc(); });
   $('trimW').addEventListener('input', () => { fromTrim('w'); recalc(); });
   $('trimH').addEventListener('input', () => { fromTrim('h'); recalc(); });
