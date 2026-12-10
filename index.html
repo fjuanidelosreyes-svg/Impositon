@@ -173,6 +173,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
   <div class="card">
     <h2>3 · Medidas</h2>
     <label class="chk hide" id="useTrimRow"><input type="checkbox" id="useTrim" checked> <span id="useTrimTxt">Usar el corte que trae el PDF</span></label>
+    <label class="chk hide" id="useBleedRow" title="Toma como sangrado el diseño que el original trae por fuera del corte, y lo usa como «Sangrado a usar»"><input type="checkbox" id="useBleed"> <span id="useBleedTxt">Usar la demasía detectada del PDF</span></label>
     <div id="origBox" class="origbox hide"><span id="origTxt"></span> <button type="button" id="origBtn">Volver al tamaño del PDF</button></div>
     <div class="row r2">
       <div><label for="trimW">Ancho final (mm)</label><input type="number" id="trimW" value="148" step="0.1" min="5"></div>
@@ -1076,7 +1077,7 @@ header .brand img{height:64px;width:auto;border-radius:6px}
       const bleed = bl !== null ? Math.floor((bl + 0.1) * 2) / 2 : margin >= 6 ? 3 : 0;
       trimInfo = { count: tr.length, viaBox, w: f.trim.w / MM, h: f.trim.h / MM, bleed, assumed: !bl };
       add('info', `${tr.length} página(s) ya traen ${viaBox ? 'TrimBox' : 'marcas de corte'}`,
-        `Tamaño final detectado: ${(f.trim.w / MM).toFixed(1)} × ${(f.trim.h / MM).toFixed(1)} mm. Se usa ese corte y se descartan las marcas originales; la demasía que trae el original se conserva (${bleed} mm disponibles${bl !== null ? '' : '; supuesto, corregilo en «Sangrado en el PDF»'}). Se usa toda como «Sangrado a usar» y el pliego se ajusta para que entre.`);
+        `Tamaño final detectado: ${(f.trim.w / MM).toFixed(1)} × ${(f.trim.h / MM).toFixed(1)} mm. Se usa ese corte y se descartan las marcas originales; demasía detectada: ${bleed} mm${bl !== null ? '' : ' (supuesta)'}. Para aprovecharla, activá «Usar la demasía detectada del PDF» en Medidas (es opcional).`);
     }
     if (doc.isEncrypted) add('warn', 'El PDF está cifrado', 'Puede que algunas páginas no se lean bien.');
 
@@ -1987,8 +1988,9 @@ const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
   function applyTrimInfo() {
     const ti = analysis && analysis.trimInfo;
     if (ti && $('useTrim').checked) {
-      $('srcBleed').value = ti.bleed;
-      firstSize = { w: ti.w + 2 * ti.bleed, h: ti.h + 2 * ti.bleed };
+      const ub = $('useBleed').checked, sb0 = ub ? ti.bleed : 0;
+      $('srcBleed').value = sb0;
+      firstSize = { w: ti.w + 2 * sb0, h: ti.h + 2 * sb0 };
     } else if (analysis) { $('srcBleed').value = 0; firstSize = { w: analysis.modal.w, h: analysis.modal.h }; }
   }
   function syncCrop() {
@@ -2059,6 +2061,8 @@ const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
       const ti = analysis.trimInfo;
       $('useTrimRow').classList.toggle('hide', !ti);
       syncCrop();
+      $('useBleedRow').classList.toggle('hide', !ti);
+      if (ti) { $('useBleed').checked = false; $('useBleedTxt').textContent = `Usar la demasía detectada del PDF (${ti.bleed} mm)`; }
       if (ti) { $('useTrim').checked = true; $('useTrimTxt').textContent = `Usar el corte que trae el PDF (${ti.viaBox ? 'TrimBox' : 'marcas de corte'}, ${ti.w.toFixed(1)} × ${ti.h.toFixed(1)} mm)`; applyTrimInfo(); }
       list = Pg.fromCount(nSrc);
       sheetIdx = 0; side = 'front';
@@ -2066,10 +2070,6 @@ const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
       const big = mb > 600 ? ' Archivo muy grande: cerrá otras pestañas y programas antes de generar.' : '';
       $('fileInfo').textContent = `${name} · ${mb < 1 ? Math.max(1, Math.round(bytes.length / 1024)) + ' KB' : mb.toFixed(mb < 10 ? 1 : 0) + ' MB'} · ${nSrc} páginas · tamaño más común ${analysis.modal.key} (${firstSize.w.toFixed(1)} × ${firstSize.h.toFixed(1)} mm).${big}`;
       renderDiag(); refresh();
-      if (analysis.trimInfo) { // se respeta la demasía del original: se usa toda y el pliego se agranda si hace falta
-        $('bleed').value = analysis.trimInfo.bleed; recalc();
-        if (plan && plan.geometry && plan.geometry.fits === false) { const f0 = $('fitSheet'); if (f0) f0.click(); }
-      }
       // miniaturas: en segundo plano
       const worker = $('pdfjs-worker').textContent;
       const ready = ImpoThumbs.init(file, worker);
@@ -2151,6 +2151,11 @@ const sbv = Math.max(0, o.srcBleed || 0), r180 = c.rot === 180;
     recalc();
   });
   $('sideSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.disabled) { side = b.dataset.side; recalc(); } });
+  $('useBleed').addEventListener('change', () => {
+    const ti = analysis && analysis.trimInfo; if (!ti) return;
+    applyTrimInfo(); syncCrop(); if ($('useBleed').checked) $('bleed').value = ti.bleed; setBase(); applyScale(); recalc();
+    if ($('useBleed').checked && plan && plan.geometry && plan.geometry.fits === false) $('fitSheet').click();
+  });
   $('useTrim').addEventListener('change', () => { applyTrimInfo(); syncCrop(); setBase(); applyScale(); recalc(); });
   $('prevSheet').addEventListener('click', () => stepFace(-1));
   $('nextSheet').addEventListener('click', () => stepFace(1));
